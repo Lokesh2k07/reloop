@@ -6,6 +6,7 @@ import CollectorView from './components/CollectorView'
 import CircularMap from './components/CircularMap'
 import ImpactDashboard from './components/ImpactDashboard'
 import VerifiedCelebration from './components/VerifiedCelebration'
+import ReadAloudBar from './components/ReadAloudBar'
 import { getStoredCreatorTokens } from './constants'
 
 export default function App() {
@@ -182,6 +183,8 @@ export default function App() {
               </div>
             </div>
           </div>
+
+          <ReadAloudBar role={role} impact={impact} />
         </header>
 
         {/* Main Content */}

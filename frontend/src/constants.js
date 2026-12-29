@@ -47,3 +47,55 @@ export function haversineKm(lat1, lng1, lat2, lng2) {
       Math.sin(dLng / 2) ** 2
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
 }
+
+export function resizeImageToMax1024(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onerror = () => reject(new Error('Failed to read image file'))
+    reader.onload = () => {
+      const img = new Image()
+      img.onerror = () => reject(new Error('Invalid image file'))
+      img.onload = () => {
+        const MAX = 1024
+        let { width, height } = img
+        if (width > MAX || height > MAX) {
+          if (width >= height) {
+            height = Math.round((height * MAX) / width)
+            width = MAX
+          } else {
+            width = Math.round((width * MAX) / height)
+            height = MAX
+          }
+        }
+        const canvas = document.createElement('canvas')
+        canvas.width = width
+        canvas.height = height
+        const ctx = canvas.getContext('2d')
+        ctx.drawImage(img, 0, 0, width, height)
+        resolve(canvas.toDataURL('image/jpeg', 0.82))
+      }
+      img.src = reader.result
+    }
+    reader.readAsDataURL(file)
+  })
+}
+
+const TOKEN_STORAGE_KEY = 'reloop_creator_tokens_v1'
+
+export function getStoredCreatorTokens() {
+  try {
+    const raw = localStorage.getItem(TOKEN_STORAGE_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+export function saveCreatorToken(token) {
+  if (!token) return
+  const existing = getStoredCreatorTokens()
+  if (!existing.includes(token)) {
+    localStorage.setItem(TOKEN_STORAGE_KEY, JSON.stringify([token, ...existing]))
+  }
+}

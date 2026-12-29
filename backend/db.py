@@ -28,6 +28,9 @@ def init_db() -> None:
                 lat REAL NOT NULL,
                 lng REAL NOT NULL,
                 handover_code TEXT NOT NULL,
+                creator_token TEXT,
+                failed_verify_attempts INTEGER NOT NULL DEFAULT 0,
+                verify_locked INTEGER NOT NULL DEFAULT 0,
                 photo_data TEXT,
                 handover_photo_data TEXT,
                 collector_name TEXT,
@@ -38,6 +41,21 @@ def init_db() -> None:
             )
             """
         )
+        cols = {
+            r["name"]
+            for r in conn.execute("PRAGMA table_info(pickups)").fetchall()
+        }
+        if "creator_token" not in cols:
+            conn.execute("ALTER TABLE pickups ADD COLUMN creator_token TEXT")
+        if "failed_verify_attempts" not in cols:
+            conn.execute(
+                "ALTER TABLE pickups ADD COLUMN failed_verify_attempts INTEGER NOT NULL DEFAULT 0"
+            )
+        if "verify_locked" not in cols:
+            conn.execute(
+                "ALTER TABLE pickups ADD COLUMN verify_locked INTEGER NOT NULL DEFAULT 0"
+            )
+
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS dropoff_points (
@@ -54,10 +72,15 @@ def init_db() -> None:
         conn.commit()
 
 
-def row_to_pickup(row: sqlite3.Row) -> Dict[str, Any]:
+def row_to_pickup(row: sqlite3.Row, include_secret_code: bool = False) -> Dict[str, Any]:
     d = dict(row)
     d["is_sample"] = bool(d["is_sample"])
     d["user_confirmed_category"] = bool(d["user_confirmed_category"])
+    d["verify_locked"] = bool(d.get("verify_locked", 0))
+    d["failed_verify_attempts"] = int(d.get("failed_verify_attempts", 0))
+    d.pop("creator_token", None)
+    if not include_secret_code:
+        d.pop("handover_code", None)
     return d
 
 
@@ -69,19 +92,43 @@ def row_to_dropoff(row: sqlite3.Row) -> Dict[str, Any]:
 
 
 def list_pickups() -> List[Dict[str, Any]]:
+    """Public/collector pickup list — never includes handover_code or creator_token."""
     with get_conn() as conn:
         rows = conn.execute(
             "SELECT * FROM pickups ORDER BY created_at DESC"
         ).fetchall()
-        return [row_to_pickup(r) for r in rows]
+        return [row_to_pickup(r, include_secret_code=False) for r in rows]
 
 
-def get_pickup(pickup_id: str) -> Optional[Dict[str, Any]]:
+def list_my_pickups(tokens: List[str]) -> List[Dict[str, Any]]:
+    """Citizen's own pickups — only those matching creator_tokens stored on their device."""
+    clean_tokens = [t.strip() for t in tokens if t and t.strip()]
+    if not clean_tokens:
+        return []
+    placeholders = ",".join("?" for _ in clean_tokens)
+    with get_conn() as conn:
+        rows = conn.execute(
+            f"SELECT * FROM pickups WHERE creator_token IN ({placeholders}) ORDER BY created_at DESC",
+            clean_tokens,
+        ).fetchall()
+        return [row_to_pickup(r, include_secret_code=True) for r in rows]
+
+
+def get_pickup(pickup_id: str, include_secret_code: bool = False) -> Optional[Dict[str, Any]]:
     with get_conn() as conn:
         row = conn.execute(
             "SELECT * FROM pickups WHERE id = ?", (pickup_id,)
         ).fetchone()
-        return row_to_pickup(row) if row else None
+        return row_to_pickup(row, include_secret_code=include_secret_code) if row else None
+
+
+def get_pickup_raw(pickup_id: str) -> Optional[Dict[str, Any]]:
+    """Internal helper for verification checks."""
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM pickups WHERE id = ?", (pickup_id,)
+        ).fetchone()
+        return dict(row) if row else None
 
 
 def list_dropoffs() -> List[Dict[str, Any]]:

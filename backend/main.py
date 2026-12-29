@@ -2,18 +2,28 @@ import base64
 import json
 import os
 import random
+import secrets
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from db import get_conn, get_impact_summary, get_pickup, init_db, list_dropoffs, list_pickups
+from db import (
+    get_conn,
+    get_impact_summary,
+    get_pickup,
+    get_pickup_raw,
+    init_db,
+    list_dropoffs,
+    list_my_pickups,
+    list_pickups,
+)
 from demo_data import DEMO_TRIAGE_PRESETS, build_sample_dropoffs, build_sample_pickups
 
 ENV_PATH = Path(__file__).resolve().parent / ".env"
@@ -21,8 +31,9 @@ load_dotenv(dotenv_path=ENV_PATH)
 
 VALID_CATEGORIES = ["organic", "plastic", "paper", "e-waste", "hazardous", "reusable"]
 LOW_CONFIDENCE_THRESHOLD = 0.70
+MAX_VERIFY_ATTEMPTS = 5
 
-app = FastAPI(title="ReLoop API", version="0.1.0")
+app = FastAPI(title="ReLoop API", version="0.1.1")
 
 app.add_middleware(
     CORSMiddleware,
@@ -56,6 +67,10 @@ class CreatePickupRequest(BaseModel):
     photo_data: Optional[str] = None
 
 
+class MyPickupsRequest(BaseModel):
+    creator_tokens: List[str] = Field(default_factory=list)
+
+
 class ClaimPickupRequest(BaseModel):
     collector_name: str = "Community Collector"
 
@@ -87,7 +102,6 @@ async def _call_gemini_vision(image_base64: str) -> Dict[str, Any]:
         raise RuntimeError("GEMINI_API_KEY is not set in backend/.env")
 
     mime_type, raw_b64 = _parse_data_url(image_base64)
-    # Validate base64
     base64.b64decode(raw_b64, validate=False)
 
     prompt = (
@@ -157,6 +171,7 @@ async def triage_waste(req: TriageRequest) -> Dict[str, Any]:
         return {
             **preset,
             "low_confidence": conf < LOW_CONFIDENCE_THRESHOLD,
+            "ai_failed": False,
             "mode": "demo",
             "fallback_reason": None,
         }
@@ -170,23 +185,49 @@ async def triage_waste(req: TriageRequest) -> Dict[str, Any]:
         return {
             **result,
             "low_confidence": conf < LOW_CONFIDENCE_THRESHOLD,
+            "ai_failed": False,
             "mode": "gemini",
             "fallback_reason": None,
         }
     except Exception as exc:
-        # Safe Demo Mode fallback if key missing or API fails
-        fallback = DEMO_TRIAGE_PRESETS["reusable"]
+        # Never show a canned demo result for a real photo when AI triage fails
         return {
-            **fallback,
+            "category": None,
+            "prep_tip": "",
+            "confidence": 0.0,
+            "item_label": "",
             "low_confidence": True,
-            "mode": "demo_fallback",
+            "ai_failed": True,
+            "mode": "ai_failed",
             "fallback_reason": str(exc),
         }
 
 
 @app.get("/api/pickups")
 def get_pickups() -> Dict[str, Any]:
+    """Collector/public list — never exposes handover_code."""
     return {"pickups": list_pickups()}
+
+
+@app.post("/api/pickups/mine")
+def get_my_pickups(req: MyPickupsRequest) -> Dict[str, Any]:
+    """Returns only pickups created by this device's private creator_tokens, including handover_code."""
+    return {"pickups": list_my_pickups(req.creator_tokens)}
+
+
+@app.get("/api/pickups/{pickup_id}/code")
+def get_pickup_code(
+    pickup_id: str,
+    x_creator_token: Optional[str] = Header(default=None),
+) -> Dict[str, Any]:
+    raw = get_pickup_raw(pickup_id)
+    if not raw:
+        raise HTTPException(status_code=404, detail="Pickup not found")
+    if not x_creator_token or not raw.get("creator_token") or not secrets.compare_digest(
+        x_creator_token, raw["creator_token"]
+    ):
+        raise HTTPException(status_code=403, detail="Private creator token required")
+    return {"pickup_id": pickup_id, "handover_code": raw["handover_code"]}
 
 
 @app.post("/api/pickups")
@@ -197,6 +238,7 @@ def create_pickup(req: CreatePickupRequest) -> Dict[str, Any]:
 
     pickup_id = f"PU-{uuid.uuid4().hex[:6].upper()}"
     code = f"{random.randint(1000, 9999)}"
+    creator_token = secrets.token_urlsafe(24)
     now = datetime.now(timezone.utc).isoformat()
 
     with get_conn() as conn:
@@ -205,8 +247,9 @@ def create_pickup(req: CreatePickupRequest) -> Dict[str, Any]:
             INSERT INTO pickups (
                 id, category, prep_tip, ai_confidence, user_confirmed_category,
                 weight_preset, weight_kg, status, lat, lng, handover_code,
+                creator_token, failed_verify_attempts, verify_locked,
                 photo_data, is_sample, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'Snapped', ?, ?, ?, ?, 0, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'Snapped', ?, ?, ?, ?, 0, 0, ?, 0, ?)
             """,
             (
                 pickup_id,
@@ -219,18 +262,22 @@ def create_pickup(req: CreatePickupRequest) -> Dict[str, Any]:
                 req.lat,
                 req.lng,
                 code,
+                creator_token,
                 req.photo_data,
                 now,
             ),
         )
         conn.commit()
 
-    return {"pickup": get_pickup(pickup_id)}
+    return {
+        "pickup": get_pickup(pickup_id, include_secret_code=True),
+        "creator_token": creator_token,
+    }
 
 
 @app.post("/api/pickups/{pickup_id}/claim")
 def claim_pickup(pickup_id: str, req: ClaimPickupRequest) -> Dict[str, Any]:
-    pickup = get_pickup(pickup_id)
+    pickup = get_pickup(pickup_id, include_secret_code=False)
     if not pickup:
         raise HTTPException(status_code=404, detail="Pickup not found")
     if pickup["status"] != "Snapped":
@@ -248,20 +295,47 @@ def claim_pickup(pickup_id: str, req: ClaimPickupRequest) -> Dict[str, Any]:
         )
         conn.commit()
 
-    return {"pickup": get_pickup(pickup_id)}
+    return {"pickup": get_pickup(pickup_id, include_secret_code=False)}
 
 
 @app.post("/api/pickups/{pickup_id}/verify")
 def verify_pickup(pickup_id: str, req: VerifyPickupRequest) -> Dict[str, Any]:
-    pickup = get_pickup(pickup_id)
-    if not pickup:
+    raw = get_pickup_raw(pickup_id)
+    if not raw:
         raise HTTPException(status_code=404, detail="Pickup not found")
-    if pickup["status"] != "Claimed":
+    if raw["status"] != "Claimed":
         raise HTTPException(status_code=400, detail="Pickup must be Claimed before verification")
-    if req.code.strip() != pickup["handover_code"]:
-        raise HTTPException(status_code=400, detail="Incorrect 4-digit handover code")
+    if raw.get("verify_locked") or int(raw.get("failed_verify_attempts", 0)) >= MAX_VERIFY_ATTEMPTS:
+        raise HTTPException(
+            status_code=429,
+            detail="Verification blocked after 5 wrong codes. Citizen must re-post or contact support.",
+        )
     if not req.handover_photo_data:
         raise HTTPException(status_code=400, detail="Handover photo is required")
+
+    if req.code.strip() != raw["handover_code"]:
+        attempts = int(raw.get("failed_verify_attempts", 0)) + 1
+        locked = 1 if attempts >= MAX_VERIFY_ATTEMPTS else 0
+        with get_conn() as conn:
+            conn.execute(
+                """
+                UPDATE pickups
+                SET failed_verify_attempts = ?, verify_locked = ?
+                WHERE id = ?
+                """,
+                (attempts, locked, pickup_id),
+            )
+            conn.commit()
+        if locked:
+            raise HTTPException(
+                status_code=429,
+                detail="Verification blocked after 5 wrong codes.",
+            )
+        remaining = MAX_VERIFY_ATTEMPTS - attempts
+        raise HTTPException(
+            status_code=400,
+            detail=f"Incorrect 4-digit handover code ({remaining} attempts left).",
+        )
 
     now = datetime.now(timezone.utc).isoformat()
     with get_conn() as conn:
@@ -276,7 +350,7 @@ def verify_pickup(pickup_id: str, req: VerifyPickupRequest) -> Dict[str, Any]:
         conn.commit()
 
     return {
-        "pickup": get_pickup(pickup_id),
+        "pickup": get_pickup(pickup_id, include_secret_code=False),
         "impact": get_impact_summary(),
     }
 
@@ -297,7 +371,6 @@ def seed_location_data(req: SeedRequest) -> Dict[str, Any]:
     pickups = build_sample_pickups(req.lat, req.lng)
 
     with get_conn() as conn:
-        # Refresh sample dropoffs and sample pickups around the chosen point
         conn.execute("DELETE FROM dropoff_points WHERE is_sample = 1")
         conn.execute("DELETE FROM pickups WHERE is_sample = 1")
 
@@ -315,9 +388,10 @@ def seed_location_data(req: SeedRequest) -> Dict[str, Any]:
                 INSERT INTO pickups (
                     id, category, prep_tip, ai_confidence, user_confirmed_category,
                     weight_preset, weight_kg, status, lat, lng, handover_code,
+                    creator_token, failed_verify_attempts, verify_locked,
                     photo_data, handover_photo_data, collector_name, is_sample,
                     created_at, claimed_at, verified_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 0, ?, ?, ?, 1, ?, ?, ?)
                 """,
                 (
                     p["id"], p["category"], p["prep_tip"], p["ai_confidence"],

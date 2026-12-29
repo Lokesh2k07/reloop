@@ -7,10 +7,12 @@ import {
   WEIGHT_PRESETS,
   getCategoryMeta,
   makeDemoPhotoDataUrl,
+  resizeImageToMax1024,
+  saveCreatorToken,
 } from '../constants'
 import LoopTracker from './LoopTracker'
 
-export default function CitizenView({ userLocation, pickups, onPickupCreated }) {
+export default function CitizenView({ userLocation, myPickups, onPickupCreated }) {
   const [photoData, setPhotoData] = useState(null)
   const [triage, setTriage] = useState(null)
   const [loadingTriage, setLoadingTriage] = useState(false)
@@ -41,27 +43,35 @@ export default function CitizenView({ userLocation, pickups, onPickupCreated }) 
       if (!res.ok) throw new Error('Triage failed')
       const data = await res.json()
       setTriage(data)
-      if (!data.low_confidence) {
+      if (!data.low_confidence && !data.ai_failed && data.category) {
         setSelectedCategory(data.category)
         setCategoryConfirmed(true)
       }
-    } catch (err) {
-      setErrorMsg('Could not reach AI triage service. Try Demo Mode below.')
+    } catch {
+      setTriage({
+        category: null,
+        prep_tip: '',
+        confidence: 0,
+        low_confidence: true,
+        ai_failed: true,
+        mode: 'ai_failed',
+        fallback_reason: 'Network error contacting AI triage.',
+      })
     } finally {
       setLoadingTriage(false)
     }
   }
 
-  const handleFileChange = (e) => {
+  const handleFileChange = async (e) => {
     const file = e.target.files?.[0]
     if (!file) return
-    const reader = new FileReader()
-    reader.onload = () => {
-      const b64 = reader.result
-      setPhotoData(b64)
-      runTriage({ imageBase64: b64 })
+    try {
+      const resized = await resizeImageToMax1024(file)
+      setPhotoData(resized)
+      runTriage({ imageBase64: resized })
+    } catch {
+      setErrorMsg('Could not process that image. Please try another photo.')
     }
-    reader.readAsDataURL(file)
   }
 
   const handleDemoSample = (sample) => {
@@ -72,7 +82,7 @@ export default function CitizenView({ userLocation, pickups, onPickupCreated }) 
 
   const handlePostPickup = async () => {
     if (!selectedCategory || !categoryConfirmed) {
-      setErrorMsg('Please confirm the waste category first.')
+      setErrorMsg('Please choose the waste category first.')
       return
     }
     setSubmitting(true)
@@ -83,8 +93,8 @@ export default function CitizenView({ userLocation, pickups, onPickupCreated }) 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           category: selectedCategory,
-          prep_tip: triage?.prep_tip || 'Keep dry and separated.',
-          ai_confidence: triage?.confidence ?? 0.5,
+          prep_tip: triage?.prep_tip || 'Keep dry and separated from mixed trash.',
+          ai_confidence: triage?.confidence ?? 0.0,
           user_confirmed_category: categoryConfirmed,
           weight_preset: weightPreset,
           weight_kg: Number(weightKg) || 1.0,
@@ -95,20 +105,20 @@ export default function CitizenView({ userLocation, pickups, onPickupCreated }) 
       })
       if (!res.ok) throw new Error('Failed to post pickup')
       const data = await res.json()
+      if (data.creator_token) {
+        saveCreatorToken(data.creator_token)
+      }
       onPickupCreated(data.pickup)
-      // Reset composer for next snap
       setPhotoData(null)
       setTriage(null)
       setSelectedCategory('')
       setCategoryConfirmed(false)
-    } catch (err) {
+    } catch {
       setErrorMsg('Failed to post pickup. Please try again.')
     } finally {
       setSubmitting(false)
     }
   }
-
-  const myPickups = pickups.filter((p) => !p.is_sample)
 
   return (
     <div className="space-y-4 pb-8">
@@ -170,19 +180,32 @@ export default function CitizenView({ userLocation, pickups, onPickupCreated }) 
           <div className="space-y-3 pt-1">
             <div
               className={`rounded-xl p-3 border-2 ${
-                triage.low_confidence
+                triage.ai_failed || triage.low_confidence
                   ? 'bg-rose-50 border-rose-500'
                   : 'bg-emerald-50 border-emerald-600'
               }`}
             >
               <div className="flex items-center justify-between text-xs font-bold mb-1">
                 <span className="uppercase tracking-wide">
-                  {triage.mode === 'gemini' ? 'Gemini Vision' : 'Demo Mode Triage'}
+                  {triage.ai_failed
+                    ? 'AI Triage Unavailable'
+                    : triage.mode === 'gemini'
+                    ? 'Gemini Vision'
+                    : 'Demo Mode Triage'}
                 </span>
-                <span>Confidence: {Math.round(triage.confidence * 100)}%</span>
+                {!triage.ai_failed && (
+                  <span>Confidence: {Math.round(triage.confidence * 100)}%</span>
+                )}
               </div>
 
-              {triage.low_confidence ? (
+              {triage.ai_failed ? (
+                <div className="flex items-start gap-2 text-rose-900 text-sm font-semibold">
+                  <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
+                  <span>
+                    AI triage failed for this photo ({triage.fallback_reason || 'unavailable'}). Please choose the category manually below.
+                  </span>
+                </div>
+              ) : triage.low_confidence ? (
                 <div className="flex items-start gap-2 text-rose-900 text-sm font-semibold">
                   <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
                   <span>
@@ -199,15 +222,19 @@ export default function CitizenView({ userLocation, pickups, onPickupCreated }) 
                 </div>
               )}
 
-              <p className="text-xs text-stone-800 mt-2 bg-white/80 rounded-lg p-2 border border-stone-200">
-                <strong>Prep tip:</strong> {triage.prep_tip}
-              </p>
+              {!triage.ai_failed && triage.prep_tip && (
+                <p className="text-xs text-stone-800 mt-2 bg-white/80 rounded-lg p-2 border border-stone-200">
+                  <strong>Prep tip:</strong> {triage.prep_tip}
+                </p>
+              )}
             </div>
 
             {/* Category Confirm / Override */}
             <div>
               <p className="text-xs font-bold text-stone-700 mb-1.5">
-                {triage.low_confidence ? '2. Choose Category (Required):' : '2. Confirm or Change Category:'}
+                {triage.ai_failed || triage.low_confidence
+                  ? '2. Choose Category (Required):'
+                  : '2. Confirm or Change Category:'}
               </p>
               <div className="grid grid-cols-3 gap-2">
                 {CATEGORIES.map((cat) => {
@@ -299,14 +326,14 @@ export default function CitizenView({ userLocation, pickups, onPickupCreated }) 
         )}
       </section>
 
-      {/* Citizen's Posted Pickups */}
+      {/* Citizen's Own Pickups Only */}
       <section className="space-y-3">
         <h3 className="font-display text-lg font-bold px-1">
           Your Active Loop ({myPickups.length})
         </h3>
         {myPickups.length === 0 ? (
           <div className="bg-white/70 border border-dashed border-stone-400 rounded-xl p-4 text-center text-xs text-stone-600">
-            Snap or pick a Demo Mode item above to post your first pickup.
+            Snap or pick a Demo Mode item above to post your first pickup. Only pickups created on this device appear here.
           </div>
         ) : (
           myPickups.map((p) => {
@@ -327,17 +354,21 @@ export default function CitizenView({ userLocation, pickups, onPickupCreated }) 
 
                 <p className="text-xs text-stone-700">{p.prep_tip}</p>
 
-                {p.status !== 'Verified' ? (
+                {p.verify_locked ? (
+                  <div className="bg-rose-100 border border-rose-400 rounded-xl p-2.5 text-xs font-bold text-rose-900">
+                    Verification blocked after 5 wrong code attempts.
+                  </div>
+                ) : p.status !== 'Verified' ? (
                   <div className="bg-[#FAF6F0] border border-stone-300 rounded-xl p-3 flex items-center justify-between gap-3">
                     <div>
                       <div className="text-[11px] font-bold uppercase text-stone-500">
-                        Two-Key Handover Code
+                        Private Handover Code
                       </div>
                       <div className="font-mono text-3xl font-extrabold tracking-widest text-[#1C1917]">
                         {p.handover_code}
                       </div>
                       <div className="text-[11px] text-stone-600 mt-0.5">
-                        Show this code or QR to the collector
+                        Show this QR or code to the collector
                       </div>
                     </div>
                     <div className="bg-white p-1.5 rounded-lg border border-stone-300 shrink-0">

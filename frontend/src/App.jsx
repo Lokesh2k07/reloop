@@ -1,13 +1,15 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Recycle, MapPin } from 'lucide-react'
 import LocationGate from './components/LocationGate'
 import CitizenView from './components/CitizenView'
 import CollectorView from './components/CollectorView'
+import { getStoredCreatorTokens } from './constants'
 
 export default function App() {
   const [role, setRole] = useState('citizen') // 'citizen' | 'collector'
   const [userLocation, setUserLocation] = useState(null)
   const [pickups, setPickups] = useState([])
+  const [myPickups, setMyPickups] = useState([])
   const [impact, setImpact] = useState({
     verified_count: 0,
     verified_kg: 0,
@@ -17,30 +19,45 @@ export default function App() {
     claimed_count: 0,
   })
 
-  const refreshData = async () => {
+  const refreshData = useCallback(async () => {
     try {
-      const [pRes, iRes] = await Promise.all([
+      const tokens = getStoredCreatorTokens()
+      const [pRes, mineRes, iRes] = await Promise.all([
         fetch('/api/pickups'),
+        tokens.length > 0
+          ? fetch('/api/pickups/mine', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ creator_tokens: tokens }),
+            })
+          : Promise.resolve(null),
         fetch('/api/impact'),
       ])
       if (pRes.ok) {
         const pData = await pRes.json()
         setPickups(pData.pickups || [])
       }
+      if (mineRes && mineRes.ok) {
+        const mData = await mineRes.json()
+        setMyPickups(mData.pickups || [])
+      } else if (tokens.length === 0) {
+        setMyPickups([])
+      }
       if (iRes.ok) {
         const iData = await iRes.json()
         setImpact(iData)
       }
     } catch {
-      // Backend might be starting up
+      // Backend might be restarting
     }
-  }
+  }, [])
 
   useEffect(() => {
-    if (userLocation) {
-      refreshData()
-    }
-  }, [userLocation])
+    if (!userLocation) return
+    refreshData()
+    const timer = setInterval(refreshData, 5000)
+    return () => clearInterval(timer)
+  }, [userLocation, refreshData])
 
   const handleLocationConfirmed = async (loc) => {
     setUserLocation(loc)
@@ -57,17 +74,18 @@ export default function App() {
   }
 
   const handlePickupCreated = (newPickup) => {
-    setPickups((prev) => [newPickup, ...prev])
+    setMyPickups((prev) => [newPickup, ...prev])
     refreshData()
   }
 
-  const handlePickupUpdated = (updated, newImpact = null) => {
-    setPickups((prev) => prev.map((p) => (p.id === updated.id ? updated : p)))
+  const handlePickupUpdated = (updated, newImpact = null, forceRefresh = false) => {
+    if (!forceRefresh) {
+      setPickups((prev) => prev.map((p) => (p.id === updated.id ? updated : p)))
+    }
     if (newImpact) {
       setImpact(newImpact)
-    } else {
-      refreshData()
     }
+    refreshData()
   }
 
   return (
@@ -159,7 +177,7 @@ export default function App() {
           ) : role === 'citizen' ? (
             <CitizenView
               userLocation={userLocation}
-              pickups={pickups}
+              myPickups={myPickups}
               onPickupCreated={handlePickupCreated}
             />
           ) : (

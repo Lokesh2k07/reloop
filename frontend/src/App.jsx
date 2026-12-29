@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Recycle, MapPin, Map as MapIcon, Repeat } from 'lucide-react'
+import { Recycle, MapPin, Map as MapIcon, Repeat, BarChart3 } from 'lucide-react'
 import LocationGate from './components/LocationGate'
 import CitizenView from './components/CitizenView'
 import CollectorView from './components/CollectorView'
 import CircularMap from './components/CircularMap'
+import ImpactDashboard from './components/ImpactDashboard'
 import VerifiedCelebration from './components/VerifiedCelebration'
 import { getStoredCreatorTokens } from './constants'
 
@@ -189,31 +190,43 @@ export default function App() {
             <LocationGate onLocationConfirmed={handleLocationConfirmed} />
           ) : (
             <>
-              {/* Stage 2 Navigation: Loop | Circular Map */}
-              <div className="grid grid-cols-2 gap-2 mb-4">
+              {/* Stage 2/3 Navigation: Active Loop | Circular Map | Impact */}
+              <div className="grid grid-cols-3 gap-1.5 mb-4">
                 <button
                   type="button"
                   onClick={() => setTab('loop')}
-                  className={`min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl border-2 text-xs font-bold ${
+                  className={`min-h-[44px] flex items-center justify-center gap-1 rounded-xl border-2 text-xs font-bold ${
                     tab === 'loop'
                       ? 'bg-[#D97706] text-white border-[#1C1917]'
                       : 'bg-white text-[#1C1917] border-stone-300'
                   }`}
                 >
                   <Repeat className="w-4 h-4" />
-                  <span>Active Loop</span>
+                  <span>Loop</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setTab('map')}
-                  className={`min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl border-2 text-xs font-bold ${
+                  className={`min-h-[44px] flex items-center justify-center gap-1 rounded-xl border-2 text-xs font-bold ${
                     tab === 'map'
                       ? 'bg-[#0F766E] text-white border-[#1C1917]'
                       : 'bg-white text-[#1C1917] border-stone-300'
                   }`}
                 >
                   <MapIcon className="w-4 h-4" />
-                  <span>Circular Map</span>
+                  <span>Map</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTab('impact')}
+                  className={`min-h-[44px] flex items-center justify-center gap-1 rounded-xl border-2 text-xs font-bold ${
+                    tab === 'impact'
+                      ? 'bg-[#1C1917] text-[#FAF6F0] border-[#1C1917]'
+                      : 'bg-white text-[#1C1917] border-stone-300'
+                  }`}
+                >
+                  <BarChart3 className="w-4 h-4" />
+                  <span>Impact</span>
                 </button>
               </div>
 
@@ -223,6 +236,8 @@ export default function App() {
                   pickups={pickups}
                   dropoffs={dropoffs}
                 />
+              ) : tab === 'impact' ? (
+                <ImpactDashboard impact={impact} pickups={pickups} />
               ) : role === 'citizen' ? (
                 <CitizenView
                   userLocation={userLocation}

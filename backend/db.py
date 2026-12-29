@@ -4,6 +4,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 DB_PATH = Path(__file__).resolve().parent / "reloop.db"
+FACTORS_PATH = Path(__file__).resolve().parent / "emission_factors.json"
+
+
+def load_emission_factors() -> Dict[str, Any]:
+    with open(FACTORS_PATH, "r", encoding="utf-8") as f:
+        return json.load(f)
 
 
 def get_conn() -> sqlite3.Connection:
@@ -145,30 +151,68 @@ def list_dropoffs() -> List[Dict[str, Any]]:
 
 def get_impact_summary() -> Dict[str, Any]:
     """Impact only counts pickups with status = 'Verified'."""
+    factors_doc = load_emission_factors()
+    cat_factors = factors_doc.get("categories", {})
+
     with get_conn() as conn:
-        verified = conn.execute(
+        verified_rows = conn.execute(
             """
-            SELECT COUNT(*) AS cnt, COALESCE(SUM(weight_kg), 0.0) AS total_kg
+            SELECT category, COUNT(*) AS cnt, COALESCE(SUM(weight_kg), 0.0) AS total_kg
             FROM pickups
             WHERE status = 'Verified'
+            GROUP BY category
             """
-        ).fetchone()
+        ).fetchall()
         open_cnt = conn.execute(
             "SELECT COUNT(*) AS cnt FROM pickups WHERE status = 'Snapped'"
         ).fetchone()["cnt"]
         claimed_cnt = conn.execute(
             "SELECT COUNT(*) AS cnt FROM pickups WHERE status = 'Claimed'"
         ).fetchone()["cnt"]
+        hotspot_cnt = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM pickups WHERE near_drain = 1 AND status != 'Verified'"
+        ).fetchone()["cnt"]
 
-        total_kg = round(float(verified["total_kg"]), 2)
-        verified_count = int(verified["cnt"])
+        total_kg = 0.0
+        verified_count = 0
+        total_co2e = 0.0
+        category_breakdown = []
+
+        for r in verified_rows:
+            cat = r["category"]
+            kg = round(float(r["total_kg"]), 2)
+            cnt = int(r["cnt"])
+            total_kg += kg
+            verified_count += cnt
+
+            f_info = cat_factors.get(cat, {})
+            factor = f_info.get("avoided_kg_co2e_per_kg")
+            co2e = round(kg * float(factor), 2) if factor is not None else None
+            if co2e is not None:
+                total_co2e += co2e
+
+            category_breakdown.append(
+                {
+                    "category": cat,
+                    "count": cnt,
+                    "verified_kg": kg,
+                    "avoided_co2e_kg": co2e,
+                    "factor_verified": bool(f_info.get("verified", False)),
+                }
+            )
+
+        total_kg = round(total_kg, 2)
+        total_co2e = round(total_co2e, 2)
         green_credits = int(round(total_kg * 10))
         return {
             "verified_count": verified_count,
             "verified_kg": total_kg,
             "green_credits": green_credits,
-            "co2e_avoided_kg": None,
-            "co2e_status": "pending",
+            "co2e_avoided_kg": total_co2e,
+            "co2e_status": f"{total_co2e} kg",
             "open_count": int(open_cnt),
             "claimed_count": int(claimed_cnt),
+            "open_hotspots": int(hotspot_cnt),
+            "category_breakdown": category_breakdown,
+            "emission_factors": factors_doc,
         }

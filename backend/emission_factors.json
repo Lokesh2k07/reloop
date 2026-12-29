@@ -1,0 +1,81 @@
+{
+  "baseline": "landfill",
+  "disclaimer": "All CO2e figures are estimates relative to a landfill baseline using EPA GHG Emission Factors Hub (Table 9, Scope 3 Category 5/12). Categories without a directly verified avoidance factor in this table are excluded from CO2e totals.",
+  "conversion": "1 short ton = 907.18474 kg; 1 MTCO2e = 1,000 kg CO2e (multiplier = 1.1023113)",
+  "sources": [
+    {
+      "name": "US EPA GHG Emission Factors Hub (Table 9: Waste Generated in Operations)",
+      "url": "https://www.epa.gov/climateleadership/ghg-emission-factors-hub"
+    },
+    {
+      "name": "US EPA Waste Reduction Model (WARM) v16",
+      "url": "https://www.epa.gov/warm"
+    }
+  ],
+  "categories": {
+    "organic": {
+      "verified": true,
+      "proxy_material": "Food Waste (General/Non-meat)",
+      "pathway": "Composted vs. Landfilled",
+      "landfill_mtco2e_per_short_ton": 0.68,
+      "diverted_mtco2e_per_short_ton": 0.11,
+      "avoided_kg_co2e_per_kg": 0.63,
+      "formula": "weight_kg * ((0.68 - 0.11) * 1000 / 907.18474)",
+      "assumptions": "Assumes aerobic composting replaces anaerobic landfilling under EPA national average gas recovery.",
+      "source_name": "EPA GHG Emission Factors Hub (Table 9)",
+      "source_url": "https://www.epa.gov/climateleadership/ghg-emission-factors-hub"
+    },
+    "paper": {
+      "verified": true,
+      "proxy_material": "Corrugated Containers",
+      "pathway": "Recycled vs. Landfilled",
+      "landfill_mtco2e_per_short_ton": 1.0,
+      "diverted_mtco2e_per_short_ton": 0.11,
+      "avoided_kg_co2e_per_kg": 0.98,
+      "formula": "weight_kg * ((1.00 - 0.11) * 1000 / 907.18474)",
+      "assumptions": "Based on EPA Table 9 Scope 3 waste-treatment factors (excludes upstream virgin-forestry offset credits).",
+      "source_name": "EPA GHG Emission Factors Hub (Table 9)",
+      "source_url": "https://www.epa.gov/climateleadership/ghg-emission-factors-hub"
+    },
+    "plastic": {
+      "verified": false,
+      "proxy_material": "Mixed Plastics",
+      "pathway": "Recycled vs. Landfilled",
+      "avoided_kg_co2e_per_kg": null,
+      "formula": "Excluded (Scope 3 Table 9 excludes virgin-resin displacement credit; WARM v16 full life-cycle PET factor not verified in-session)",
+      "assumptions": "Could not verify exact WARM v16 closed-loop PET net credit in-session; not invented.",
+      "source_name": "Unverified (EPA Table 9 notes 0.02 landfilled / 0.22 recycled without virgin offset)",
+      "source_url": "https://www.epa.gov/warm"
+    },
+    "e-waste": {
+      "verified": false,
+      "proxy_material": "Mixed Electronics",
+      "pathway": "Recycled vs. Landfilled",
+      "avoided_kg_co2e_per_kg": null,
+      "formula": "Excluded (WARM v16 Mixed Electronics factor varies widely by component mix and was not verified in-session)",
+      "assumptions": "Counted in Verified kg and Green Credits; excluded from CO2e avoided estimate.",
+      "source_name": "Unverified",
+      "source_url": "https://www.epa.gov/warm"
+    },
+    "hazardous": {
+      "verified": false,
+      "proxy_material": "Household Hazardous / Batteries",
+      "pathway": "Safe Disposal vs. Landfill",
+      "avoided_kg_co2e_per_kg": null,
+      "formula": "Excluded (Primary benefit is toxicity/leachate prevention, not a single GHG factor)",
+      "assumptions": "Counted in Verified kg and Green Credits; excluded from CO2e avoided estimate.",
+      "source_name": "Unverified",
+      "source_url": "https://www.epa.gov/warm"
+    },
+    "reusable": {
+      "verified": false,
+      "proxy_material": "Mixed Reusable Items",
+      "pathway": "Reuse vs. Landfill",
+      "avoided_kg_co2e_per_kg": null,
+      "formula": "Excluded (Mixed material composition; single factor not verified)",
+      "assumptions": "Counted in Verified kg and Green Credits; excluded from CO2e avoided estimate.",
+      "source_name": "Unverified",
+      "source_url": "https://www.epa.gov/warm"
+    }
+  }
+}

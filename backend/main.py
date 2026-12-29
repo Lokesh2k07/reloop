@@ -64,6 +64,7 @@ class CreatePickupRequest(BaseModel):
     weight_kg: float = Field(gt=0.0, le=500.0)
     lat: float
     lng: float
+    near_drain: bool = False
     photo_data: Optional[str] = None
 
 
@@ -248,8 +249,8 @@ def create_pickup(req: CreatePickupRequest) -> Dict[str, Any]:
                 id, category, prep_tip, ai_confidence, user_confirmed_category,
                 weight_preset, weight_kg, status, lat, lng, handover_code,
                 creator_token, failed_verify_attempts, verify_locked,
-                photo_data, is_sample, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'Snapped', ?, ?, ?, ?, 0, 0, ?, 0, ?)
+                photo_data, near_drain, is_sample, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'Snapped', ?, ?, ?, ?, 0, 0, ?, ?, 0, ?)
             """,
             (
                 pickup_id,
@@ -264,6 +265,7 @@ def create_pickup(req: CreatePickupRequest) -> Dict[str, Any]:
                 code,
                 creator_token,
                 req.photo_data,
+                1 if req.near_drain else 0,
                 now,
             ),
         )
@@ -389,15 +391,16 @@ def seed_location_data(req: SeedRequest) -> Dict[str, Any]:
                     id, category, prep_tip, ai_confidence, user_confirmed_category,
                     weight_preset, weight_kg, status, lat, lng, handover_code,
                     creator_token, failed_verify_attempts, verify_locked,
-                    photo_data, handover_photo_data, collector_name, is_sample,
+                    photo_data, handover_photo_data, collector_name, near_drain, is_sample,
                     created_at, claimed_at, verified_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 0, ?, ?, ?, 1, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, 0, ?, ?, ?, ?, 1, ?, ?, ?)
                 """,
                 (
                     p["id"], p["category"], p["prep_tip"], p["ai_confidence"],
                     p["user_confirmed_category"], p["weight_preset"], p["weight_kg"],
                     p["status"], p["lat"], p["lng"], p["handover_code"],
                     p["photo_data"], p["handover_photo_data"], p["collector_name"],
+                    p.get("near_drain", 0),
                     p["created_at"], p["claimed_at"], p["verified_at"],
                 ),
             )

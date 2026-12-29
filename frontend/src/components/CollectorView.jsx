@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Html5Qrcode } from 'html5-qrcode'
-import { CheckCircle2, Handshake, Camera, Sparkles, QrCode, X } from 'lucide-react'
+import { CheckCircle2, Handshake, Camera, Sparkles, QrCode, X, ShieldAlert } from 'lucide-react'
 import {
   getCategoryMeta,
   haversineKm,
@@ -8,6 +8,7 @@ import {
   resizeImageToMax1024,
 } from '../constants'
 import LoopTracker from './LoopTracker'
+import RotClockBadge, { getRotPriorityScore } from './RotClockBadge'
 
 function QrScannerBox({ pickupId, onScanned, onClose }) {
   const regionId = `qr-reader-${pickupId}`
@@ -152,6 +153,15 @@ export default function CollectorView({ userLocation, pickups, onPickupUpdated }
   }
 
   const ordered = [...pickups].sort((a, b) => {
+    // Verified always at bottom
+    if (a.status === 'Verified' && b.status !== 'Verified') return 1
+    if (b.status === 'Verified' && a.status !== 'Verified') return -1
+    // Drain Guard jumps the queue
+    if (a.near_drain !== b.near_drain) return a.near_drain ? -1 : 1
+    // Rot Clock priority for organic pickups
+    const rotDiff = getRotPriorityScore(b) - getRotPriorityScore(a)
+    if (rotDiff !== 0) return rotDiff
+    // Claimed before Snapped
     const rank = { Claimed: 0, Snapped: 1, Verified: 2 }
     return (rank[a.status] ?? 9) - (rank[b.status] ?? 9)
   })
@@ -186,6 +196,12 @@ export default function CollectorView({ userLocation, pickups, onPickupUpdated }
                 <span className={`text-xs font-bold px-2.5 py-1 rounded-full border ${meta.color}`}>
                   {meta.emoji} {meta.label} · {p.weight_kg} kg
                 </span>
+                {p.near_drain && p.status !== 'Verified' && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-600 text-white">
+                    <ShieldAlert className="w-3 h-3" />
+                    <span>Drain Hotspot</span>
+                  </span>
+                )}
                 {p.is_sample && (
                   <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-stone-200 text-stone-700">
                     Sample Data
@@ -198,6 +214,10 @@ export default function CollectorView({ userLocation, pickups, onPickupUpdated }
             </div>
 
             <LoopTracker status={p.status} />
+
+            {p.category === 'organic' && (
+              <RotClockBadge createdAt={p.created_at} status={p.status} />
+            )}
 
             <p className="text-xs text-stone-700">{p.prep_tip}</p>
 

@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Recycle, MapPin } from 'lucide-react'
+import { Recycle, MapPin, Map as MapIcon, Repeat } from 'lucide-react'
 import LocationGate from './components/LocationGate'
 import CitizenView from './components/CitizenView'
 import CollectorView from './components/CollectorView'
+import CircularMap from './components/CircularMap'
+import VerifiedCelebration from './components/VerifiedCelebration'
 import { getStoredCreatorTokens } from './constants'
 
 export default function App() {
   const [role, setRole] = useState('citizen') // 'citizen' | 'collector'
+  const [tab, setTab] = useState('loop') // 'loop' | 'map'
   const [userLocation, setUserLocation] = useState(null)
   const [pickups, setPickups] = useState([])
   const [myPickups, setMyPickups] = useState([])
+  const [dropoffs, setDropoffs] = useState([])
+  const [celebratingPickup, setCelebratingPickup] = useState(null)
   const [impact, setImpact] = useState({
     verified_count: 0,
     verified_kg: 0,
@@ -22,7 +27,7 @@ export default function App() {
   const refreshData = useCallback(async () => {
     try {
       const tokens = getStoredCreatorTokens()
-      const [pRes, mineRes, iRes] = await Promise.all([
+      const [pRes, mineRes, dRes, iRes] = await Promise.all([
         fetch('/api/pickups'),
         tokens.length > 0
           ? fetch('/api/pickups/mine', {
@@ -31,6 +36,7 @@ export default function App() {
               body: JSON.stringify({ creator_tokens: tokens }),
             })
           : Promise.resolve(null),
+        fetch('/api/dropoffs'),
         fetch('/api/impact'),
       ])
       if (pRes.ok) {
@@ -42,6 +48,10 @@ export default function App() {
         setMyPickups(mData.pickups || [])
       } else if (tokens.length === 0) {
         setMyPickups([])
+      }
+      if (dRes.ok) {
+        const dData = await dRes.json()
+        setDropoffs(dData.dropoffs || [])
       }
       if (iRes.ok) {
         const iData = await iRes.json()
@@ -81,6 +91,9 @@ export default function App() {
   const handlePickupUpdated = (updated, newImpact = null, forceRefresh = false) => {
     if (!forceRefresh) {
       setPickups((prev) => prev.map((p) => (p.id === updated.id ? updated : p)))
+      if (updated.status === 'Verified') {
+        setCelebratingPickup(updated)
+      }
     }
     if (newImpact) {
       setImpact(newImpact)
@@ -174,21 +187,64 @@ export default function App() {
         <main className="flex-1 p-4">
           {!userLocation ? (
             <LocationGate onLocationConfirmed={handleLocationConfirmed} />
-          ) : role === 'citizen' ? (
-            <CitizenView
-              userLocation={userLocation}
-              myPickups={myPickups}
-              onPickupCreated={handlePickupCreated}
-            />
           ) : (
-            <CollectorView
-              userLocation={userLocation}
-              pickups={pickups}
-              onPickupUpdated={handlePickupUpdated}
-            />
+            <>
+              {/* Stage 2 Navigation: Loop | Circular Map */}
+              <div className="grid grid-cols-2 gap-2 mb-4">
+                <button
+                  type="button"
+                  onClick={() => setTab('loop')}
+                  className={`min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl border-2 text-xs font-bold ${
+                    tab === 'loop'
+                      ? 'bg-[#D97706] text-white border-[#1C1917]'
+                      : 'bg-white text-[#1C1917] border-stone-300'
+                  }`}
+                >
+                  <Repeat className="w-4 h-4" />
+                  <span>Active Loop</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTab('map')}
+                  className={`min-h-[44px] flex items-center justify-center gap-1.5 rounded-xl border-2 text-xs font-bold ${
+                    tab === 'map'
+                      ? 'bg-[#0F766E] text-white border-[#1C1917]'
+                      : 'bg-white text-[#1C1917] border-stone-300'
+                  }`}
+                >
+                  <MapIcon className="w-4 h-4" />
+                  <span>Circular Map</span>
+                </button>
+              </div>
+
+              {tab === 'map' ? (
+                <CircularMap
+                  userLocation={userLocation}
+                  pickups={pickups}
+                  dropoffs={dropoffs}
+                />
+              ) : role === 'citizen' ? (
+                <CitizenView
+                  userLocation={userLocation}
+                  myPickups={myPickups}
+                  onPickupCreated={handlePickupCreated}
+                />
+              ) : (
+                <CollectorView
+                  userLocation={userLocation}
+                  pickups={pickups}
+                  onPickupUpdated={handlePickupUpdated}
+                />
+              )}
+            </>
           )}
         </main>
       </div>
+
+      <VerifiedCelebration
+        pickup={celebratingPickup}
+        onClose={() => setCelebratingPickup(null)}
+      />
     </div>
   )
 }

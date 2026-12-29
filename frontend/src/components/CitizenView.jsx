@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Camera, CheckCircle2, AlertTriangle, Sparkles, PackagePlus } from 'lucide-react'
+import { Camera, CheckCircle2, AlertTriangle, Sparkles, PackagePlus, ShieldAlert } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import {
   CATEGORIES,
@@ -11,6 +11,7 @@ import {
   saveCreatorToken,
 } from '../constants'
 import LoopTracker from './LoopTracker'
+import RotClockBadge from './RotClockBadge'
 
 export default function CitizenView({ userLocation, myPickups, onPickupCreated }) {
   const [photoData, setPhotoData] = useState(null)
@@ -20,6 +21,7 @@ export default function CitizenView({ userLocation, myPickups, onPickupCreated }
   const [categoryConfirmed, setCategoryConfirmed] = useState(false)
   const [weightPreset, setWeightPreset] = useState('bag')
   const [weightKg, setWeightKg] = useState(2.0)
+  const [nearDrain, setNearDrain] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
 
@@ -100,6 +102,7 @@ export default function CitizenView({ userLocation, myPickups, onPickupCreated }
           weight_kg: Number(weightKg) || 1.0,
           lat: userLocation.lat,
           lng: userLocation.lng,
+          near_drain: nearDrain,
           photo_data: photoData,
         }),
       })
@@ -113,6 +116,7 @@ export default function CitizenView({ userLocation, myPickups, onPickupCreated }
       setTriage(null)
       setSelectedCategory('')
       setCategoryConfirmed(false)
+      setNearDrain(false)
     } catch {
       setErrorMsg('Failed to post pickup. Please try again.')
     } finally {
@@ -307,6 +311,30 @@ export default function CitizenView({ userLocation, myPickups, onPickupCreated }
               </div>
             </div>
 
+            {/* Drain Guard Flag */}
+            <button
+              type="button"
+              onClick={() => setNearDrain((v) => !v)}
+              className={`w-full min-h-[52px] flex items-center justify-between gap-2 rounded-xl border-2 px-3.5 py-2.5 text-left transition-all ${
+                nearDrain
+                  ? 'bg-rose-600 text-white border-[#1C1917]'
+                  : 'bg-[#FAF6F0] text-[#1C1917] border-stone-300'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <ShieldAlert className="w-5 h-5 shrink-0" />
+                <div>
+                  <div className="text-xs font-bold">Drain Guard · Near a drain / flood risk</div>
+                  <div className={`text-[11px] ${nearDrain ? 'text-rose-100' : 'text-stone-600'}`}>
+                    Jumps collector queue &amp; marks a flood-risk hotspot
+                  </div>
+                </div>
+              </div>
+              <span className="text-xs font-extrabold uppercase">
+                {nearDrain ? 'ON' : 'OFF'}
+              </span>
+            </button>
+
             {errorMsg && (
               <p className="text-xs font-bold text-rose-700 bg-rose-50 border border-rose-300 rounded-lg p-2">
                 {errorMsg}
@@ -351,6 +379,17 @@ export default function CitizenView({ userLocation, myPickups, onPickupCreated }
                 </div>
 
                 <LoopTracker status={p.status} />
+
+                {p.near_drain && (
+                  <div className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full bg-rose-100 text-rose-900 border border-rose-400">
+                    <ShieldAlert className="w-3.5 h-3.5" />
+                    <span>Drain Guard · Flood-Risk Hotspot</span>
+                  </div>
+                )}
+
+                {p.category === 'organic' && (
+                  <RotClockBadge createdAt={p.created_at} status={p.status} />
+                )}
 
                 <p className="text-xs text-stone-700">{p.prep_tip}</p>
 

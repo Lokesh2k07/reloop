@@ -34,6 +34,7 @@ def init_db() -> None:
                 photo_data TEXT,
                 handover_photo_data TEXT,
                 collector_name TEXT,
+                near_drain INTEGER NOT NULL DEFAULT 0,
                 is_sample INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
                 claimed_at TEXT,
@@ -55,6 +56,10 @@ def init_db() -> None:
             conn.execute(
                 "ALTER TABLE pickups ADD COLUMN verify_locked INTEGER NOT NULL DEFAULT 0"
             )
+        if "near_drain" not in cols:
+            conn.execute(
+                "ALTER TABLE pickups ADD COLUMN near_drain INTEGER NOT NULL DEFAULT 0"
+            )
 
         conn.execute(
             """
@@ -75,6 +80,7 @@ def init_db() -> None:
 def row_to_pickup(row: sqlite3.Row, include_secret_code: bool = False) -> Dict[str, Any]:
     d = dict(row)
     d["is_sample"] = bool(d["is_sample"])
+    d["near_drain"] = bool(d.get("near_drain", 0))
     d["user_confirmed_category"] = bool(d["user_confirmed_category"])
     d["verify_locked"] = bool(d.get("verify_locked", 0))
     d["failed_verify_attempts"] = int(d.get("failed_verify_attempts", 0))
